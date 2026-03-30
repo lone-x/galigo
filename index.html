@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gesture Galaga - Hand Controlled Custom Shooter</title>
+    <!-- Use Google Fonts for Retro arcade font -->
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        /* CSS resets and layout */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #000;
+            color: #fff;
+            font-family: 'Press Start 2P', monospace;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* The full screen game canvas */
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* HUD layout */
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 16px;
+            color: #0ff;
+            text-shadow: 2px 2px 0 #000;
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        /* UI Overlays */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            z-index: 10;
+        }
+
+        .screen {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 10, 0.85);
+            padding: 40px;
+            border-radius: 10px;
+            border: 4px solid #fff;
+            box-shadow: 0 0 20px #0ff, inset 0 0 10px #0ff;
+            pointer-events: auto;
+            max-width: 600px;
+        }
+
+        .screen.active {
+            display: flex;
+        }
+
+        h1 {
+            color: #ff00ff;
+            text-shadow: 4px 4px 0px #00ffff;
+            font-size: 2.5em;
+            margin-bottom: 20px;
+            margin-top: 0;
+        }
+
+        h2 {
+            color: #ffff00;
+            margin-bottom: 30px;
+            font-size: 1.2em;
+        }
+
+        p {
+            line-height: 1.8;
+            margin: 15px 0;
+            font-size: 12px;
+            letter-spacing: 1px;
+        }
+
+        .highlight {
+            color: #00ff00;
+        }
+
+        .legend {
+            text-align: left;
+            margin: 20px 0;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 20px;
+            border-radius: 8px;
+            border-left: 4px solid #00ff00;
+        }
+
+        button {
+            font-family: inherit;
+            background: #00ff00;
+            color: #000;
+            border: none;
+            padding: 15px 30px;
+            font-size: 1.2em;
+            margin-top: 30px;
+            cursor: pointer;
+            box-shadow: 4px 4px 0 #008800;
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+
+        button:active:not(:disabled) {
+            transform: translate(4px, 4px);
+            box-shadow: 0 0 0 #008800;
+        }
+
+        button:disabled {
+            background: #555;
+            color: #888;
+            box-shadow: 4px 4px 0 #333;
+            cursor: not-allowed;
+        }
+
+        /* Webcam container */
+        #webcam-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 240px;
+            height: 180px;
+            border: 2px solid #0ff;
+            border-radius: 8px;
+            background: #111;
+            z-index: 10;
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
+        }
+
+        #webcam-feed {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            /* Mirror camera feed */
+            border-radius: 6px;
+        }
+
+        #landmark-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+            /* strictly mirror landmarks too */
+            pointer-events: none;
+            border-radius: 6px;
+        }
+
+        /* Screen flash */
+        #flash {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: white;
+            opacity: 0;
+            pointer-events: none;
+            z-index: 20;
+            transition: opacity 0.05s ease-out;
+        }
+    </style>
+
+    <!-- MediaPipe dependencies via CDN (using fixed versions instead of @latest to prevent WebGL driver issues) -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js"
+        crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3/drawing_utils.js"
+        crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+</head>
+
+<body>
+    <div id="game-container">
+        <!-- Render Layer -->
+        <canvas id="game-canvas"></canvas>
+
+        <!-- Flash Effect -->
+        <div id="flash"></div>
+
+        <!-- Heads Up Display -->
+        <div id="hud">
+            <div>SCORE: <span id="score">0</span></div>
+            <div>LIVES: <span id="lives" style="color:#ff0044">★★★</span></div>
+            <div>AMMO: <span id="ammo">20/20</span></div>
+            <div>WPN: <span id="weapon">LASER</span> <span id="reload-text"
+                    style="color:#f00;display:none;">[RELOADING]</span></div>
+            <div>LEVEL: <span id="level">1</span></div>
+        </div>
+
+        <!-- UI Modals -->
+        <div id="ui-layer">
+            <div id="start-screen" class="screen active">
+                <h1>GESTURE GALAGA</h1>
+                <h2>Single File Hand Shooter</h2>
+                <div class="legend">
+                    <p>✋ <span class="highlight">Move Hand L/R:</span> Steer Ship</p>
+                    <p>🤏 <span class="highlight">Pinch (Thumb+Index):</span> Fire</p>
+                    <p>☝️ <span class="highlight">1 Finger:</span> Reload</p>
+                    <p>✌️ <span class="highlight">2 Fingers (Peace):</span> Switch Wpn</p>
+                    <p>✊ <span class="highlight">Closed Fist:</span> Pause/Resume</p>
+                </div>
+                <p id="loading-text" style="color: #ffff00; animation: blink 1s infinite alternate;">Loading MediaPipe
+                    Models...</p>
+                <button id="start-btn" disabled>ALLOW CAMERA & START</button>
+            </div>
+
+            <div id="pause-screen" class="screen">
+                <h1 style="color: #00ffff; text-shadow: 4px 4px 0 #008888;">PAUSED</h1>
+                <p>✊ Make a fist to resume</p>
+            </div>
+
+            <div id="game-over-screen" class="screen">
+                <h1 style="color: #ff0000; text-shadow: 4px 4px 0 #880000;">GAME OVER</h1>
+                <h2>FINAL SCORE: <span id="final-score">0</span></h2>
+                <button id="restart-btn" style="background:#ff00ff; box-shadow: 4px 4px 0 #880088;">PLAY AGAIN</button>
+            </div>
+        </div>
+
+        <!-- Hand Tracking View -->
+        <div id="webcam-container">
+            <video id="webcam-feed" playsinline autoplay></video>
+            <canvas id="landmark-canvas" width="240" height="180"></canvas>
+        </div>
+    </div>
+
+    <script>
+        /** DOM Elements **/
+        const videoElement = document.getElementById('webcam-feed');
+        const landmarkCanvas = document.getElementById('landmark-canvas');
+        const landmarkCtx = landmarkCanvas.getContext('2d');
+        const gameCanvas = document.getElementById('game-canvas');
+        const ctx = gameCanvas.getContext('2d');
+
+        /** Render Sizing setup **/
+        function resizeCanvas() {
+            gameCanvas.width = window.innerWidth;
+            gameCanvas.height = window.innerHeight;
+            if (player) player.y = gameCanvas.height - 80;
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        /** Audio Engine (Web Audio API) **/
+        let audioCtx;
+        function initAudio() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playSound(type) {
+            if (!audioCtx || audioCtx.state === 'suspended') return;
+            const osc = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            osc.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            const now = audioCtx.currentTime;
+
+            if (type === 'shoot') {
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(880, now);
+                osc.frequency.exponentialRampToValueAtTime(110, now + 0.1);
+                gainNode.gain.setValueAtTime(0.05, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+                osc.start(now);
+                osc.stop(now + 0.1);
+            } else if (type === 'hit') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(200, now);
+                osc.frequency.exponentialRampToValueAtTime(50, now + 0.2);
+                gainNode.gain.setValueAtTime(0.1, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                osc.start(now);
+                osc.stop(now + 0.2);
+            } else if (type === 'explosion') {
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(100, now);
+                osc.frequency.exponentialRampToValueAtTime(20, now + 0.4);
+                gainNode.gain.setValueAtTime(0.2, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+                osc.start(now);
+                osc.stop(now + 0.4);
+            }
+        }
+
+        /** Global Game State **/
+        let state = 'START'; // START, PLAYING, PAUSED, GAME_OVER
+        let score = 0;
+        let lives = 3;
+        let level = 1;
+
+        let weapons = [
+            { type: 'LASER', ammo: 20, maxAmmo: 20, reloadTime: 1.5 },
+            { type: 'BOMB', ammo: 3, maxAmmo: 3, reloadTime: 2.5 }
+        ];
+        let currentWepIdx = 0;
+        let isReloading = false;
+        let reloadTimer = 0;
+
+        let lastSwitchTime = 0;
+        let lastReloadTime = 0;
+        let powerups = [];
+
+        // Player object
+        let player = {
+            x: window.innerWidth / 2,
+            y: window.innerHeight - 80,
+            invulnerable: false
+        };
+
+        // Entities
+        let bullets = [];
+        let enemyBullets = [];
+        let enemies = [];
+        let particles = [];
+        let stars = [];
+
+        // Input vars
+        let handX = 0.5;
+        let isPinching = false;
+        let lastFistState = false;
+        let handDetected = false;
+        let lastFireTime = 0;
+
+        let lastTimestamp = performance.now();
+        let gameTime = 0;
+
+        /** Game Initialization **/
+        function spawnEnemies() {
+            enemies = [];
+            const ENEMY_ROWS = 3;
+            const ENEMY_COLS = 8;
+            const ENEMY_SPACING = 60;
+            // Center group horizontally
+            const offsetX = (gameCanvas.width - (ENEMY_COLS - 1) * ENEMY_SPACING) / 2;
+            for (let row = 0; row < ENEMY_ROWS; row++) {
+                for (let col = 0; col < ENEMY_COLS; col++) {
+                    enemies.push({
+                        baseX: offsetX + col * ENEMY_SPACING,
+                        baseY: 80 + row * 50,
+                        x: offsetX + col * ENEMY_SPACING,
+                        y: -100 - row * 50, // They start above screen and fly down
+                        type: row === 0 ? 2 : 1, // Row 0 are tough "divers"
+                        state: 'entering', // entering, formation, diving, returning
+                        active: true,
+                        width: 24,
+                        height: 20
+                    });
+                }
+            }
+        }
+
+        function createStars() {
+            stars = [];
+            for (let i = 0; i < 150; i++) {
+                stars.push({
+                    x: Math.random() * window.innerWidth,
+                    y: Math.random() * window.innerHeight,
+                    speed: Math.random() * 2 + 0.5, // Parallax depth
+                    size: Math.random() * 2 + 1,
+                    color: Math.random() > 0.8 ? '#aff' : '#fff'
+                });
+            }
+        }
+
+        function screenSwitch(id) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            if (id) {
+                document.getElementById(id).classList.add('active');
+            }
+        }
+
+        function updateLivesDisplay() {
+            let livesStr = '';
+            for (let i = 0; i < Math.max(0, lives); i++) livesStr += '★';
+            document.getElementById('lives').innerText = livesStr;
+        }
+
+        function updateHUD() {
+            let cw = weapons[currentWepIdx];
+            document.getElementById('ammo').innerText = cw.ammo + '/' + cw.maxAmmo;
+            document.getElementById('weapon').innerText = cw.type;
+        }
+
+        function startGame() {
+            state = 'PLAYING';
+            score = 0;
+            lives = 3;
+            level = 1;
+            bullets = [];
+            enemyBullets = [];
+            particles = [];
+            powerups = [];
+            player.x = gameCanvas.width / 2;
+            handX = 0.5; // Reset logical hand
+            gameTime = 0;
+
+            weapons[0].ammo = weapons[0].maxAmmo;
+            weapons[1].ammo = weapons[1].maxAmmo;
+            currentWepIdx = 0;
+            isReloading = false;
+            document.getElementById('reload-text').style.display = 'none';
+
+            document.getElementById('score').innerText = score;
+            document.getElementById('level').innerText = level;
+            updateLivesDisplay();
+            updateHUD();
+
+            screenSwitch(null);
+            spawnEnemies();
+            resumeAudio();
+        }
+
+        function startReload() {
+            if (isReloading) return;
+            isReloading = true;
+            reloadTimer = weapons[currentWepIdx].reloadTime;
+            document.getElementById('reload-text').style.display = 'inline';
+            updateHUD();
+        }
+
+        function switchWeapon() {
+            if (isReloading) return;
+            currentWepIdx = (currentWepIdx + 1) % weapons.length;
+            updateHUD();
+        }
+
+        function resumeAudio() {
+            if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function togglePause() {
+            if (state === 'PLAYING') {
+                state = 'PAUSED';
+                screenSwitch('pause-screen');
+            } else if (state === 'PAUSED') {
+                state = 'PLAYING';
+                screenSwitch(null);
+                lastTimestamp = performance.now(); // Reset delta protection
+                resumeAudio();
+            }
+        }
+
+        // Actions
+        function playerFire() {
+            const now = Date.now();
+            let cw = weapons[currentWepIdx];
+            if (now - lastFireTime > 300 && state === 'PLAYING' && !isReloading) {
+                if (cw.ammo > 0) {
+                    if (cw.type === 'LASER') {
+                        bullets.push({ x: player.x - 8, y: player.y - 15, vy: -12, isBomb: false });
+                        bullets.push({ x: player.x + 8, y: player.y - 15, vy: -12, isBomb: false });
+                        playSound('shoot');
+                    } else if (cw.type === 'BOMB') {
+                        bullets.push({ x: player.x, y: player.y - 15, vy: -6, isBomb: true });
+                        playSound('shoot');
+                    }
+                    cw.ammo--;
+                    updateHUD();
+                    lastFireTime = now;
+
+                    if (cw.ammo <= 0) {
+                        startReload();
+                    }
+                } else {
+                    startReload();
+                }
+            }
+        }
+
+        function playerHit() {
+            lives--;
+            updateLivesDisplay();
+            playSound('explosion');
+            createExplosion(player.x, player.y, '#0ff');
+
+            // Flash purely visual
+            const flash = document.getElementById('flash');
+            flash.style.opacity = '1';
+            setTimeout(() => { flash.style.opacity = '0'; }, 50);
+
+            if (lives <= 0) {
+                state = 'GAME_OVER';
+                document.getElementById('final-score').innerText = score;
+                screenSwitch('game-over-screen');
+            } else {
+                player.invulnerable = true;
+                setTimeout(() => { player.invulnerable = false; }, 2000); // 2s Invuln
+            }
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 30; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 4 + 1;
+                particles.push({
+                    x: x, y: y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 1.0,
+                    color: color
+                });
+            }
+        }
+
+        /** Core Logic Loop **/
+        function updateLogic(dt) {
+            if (state !== 'PLAYING') return;
+            gameTime += dt / 1000;
+
+            // Reload Logic
+            if (isReloading) {
+                reloadTimer -= (dt / 1000);
+                if (reloadTimer <= 0) {
+                    weapons[currentWepIdx].ammo = weapons[currentWepIdx].maxAmmo;
+                    isReloading = false;
+                    document.getElementById('reload-text').style.display = 'none';
+                    updateHUD();
+                    playSound('shoot');
+                }
+            }
+
+            // 1. Move player according to handX 
+            if (handDetected) {
+                const targetX = handX * gameCanvas.width;
+                // Interpolate
+                player.x += (targetX - player.x) * (dt / 100) * 1.5;
+            }
+
+            // Clamp player
+            if (player.x < 30) player.x = 30;
+            if (player.x > gameCanvas.width - 30) player.x = gameCanvas.width - 30;
+
+            // 2. Update Enemy Formations & Logic
+            let activeCount = 0;
+            // Galaga Swaying effect
+            const swayX = Math.sin(gameTime * 2.0) * 80;
+
+            enemies.forEach(e => {
+                if (!e.active) return;
+                activeCount++;
+
+                if (e.state === 'entering') {
+                    e.y += 120 * (dt / 1000);
+                    if (e.y >= e.baseY) {
+                        e.y = e.baseY;
+                        e.state = 'formation';
+                    }
+                } else if (e.state === 'formation') {
+                    // Sway together in formation
+                    e.x = e.baseX + swayX;
+                    // Rare chance to dive-bomb
+                    if (Math.random() < 0.0008 * level) {
+                        e.state = 'diving';
+                    }
+                } else if (e.state === 'diving') {
+                    // Fly downwards towards bottom
+                    e.y += 200 * (dt / 1000);
+                    // Light homing towards player X axis
+                    e.x += (player.x - e.x) * (dt / 1000) * 1.5;
+
+                    if (e.y > gameCanvas.height + 40) {
+                        e.state = 'returning'; // Offscreen bottom, loop around
+                        e.y = -40;
+                    }
+                } else if (e.state === 'returning') {
+                    e.y += 150 * (dt / 1000);
+                    // Seek base position
+                    e.x += ((e.baseX + swayX) - e.x) * (dt / 1000) * 2;
+                    if (e.y >= e.baseY) {
+                        e.y = e.baseY;
+                        e.state = 'formation';
+                    }
+                }
+            });
+
+            // Advance level if cleared
+            if (activeCount === 0) {
+                level++;
+                document.getElementById('level').innerText = level;
+                spawnEnemies();
+            }
+
+            // 3. Move Bullets & Check Collisions
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const b = bullets[i];
+                b.y += (b.vy * dt / 16); // normalize by ~60fps framing
+
+                if (b.y < -20) {
+                    bullets.splice(i, 1);
+                    continue;
+                }
+
+                // Check enemy collision
+                let hit = false;
+                for (let e of enemies) {
+                    if (!e.active) continue;
+                    let hitRadius = b.isBomb ? 30 : 20;
+                    if (Math.abs(b.x - e.x) < hitRadius && Math.abs(b.y - e.y) < hitRadius) {
+                        if (b.isBomb) {
+                            bullets.splice(i, 1);
+                            createExplosion(e.x, e.y, '#f80');
+                            playSound('explosion');
+
+                            // AoE explosion
+                            enemies.forEach(otherE => {
+                                if (otherE.active && Math.hypot(otherE.x - e.x, otherE.y - e.y) < 100) {
+                                    otherE.active = false;
+                                    score += otherE.type === 2 ? 200 : 100;
+                                    createExplosion(otherE.x, otherE.y, '#f00');
+                                }
+                            });
+                            document.getElementById('score').innerText = score;
+                            hit = true;
+                            break;
+                        } else {
+                            e.active = false;
+                            bullets.splice(i, 1);
+                            score += e.type === 2 ? 200 : 100;
+                            document.getElementById('score').innerText = score;
+                            createExplosion(e.x, e.y, e.type === 2 ? '#ff0' : '#0f0');
+                            playSound('hit');
+
+                            // 10% chance to drop powerup
+                            if (Math.random() < 0.1) {
+                                powerups.push({ x: e.x, y: e.y, vy: 100, type: Math.random() < 0.5 ? 'HEART' : 'STAR' });
+                            }
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                if (hit) continue;
+            }
+
+            // Enemy vs Player collision
+            for (let e of enemies) {
+                if (!e.active) continue;
+                if (Math.abs(e.x - player.x) < 25 && Math.abs(e.y - player.y) < 25) {
+                    if (!player.invulnerable) {
+                        playerHit();
+                        e.active = false;
+                        createExplosion(e.x, e.y, '#f00');
+                    }
+                }
+            }
+
+            // Enemy Shooting
+            if (Math.random() < 0.02 * level) {
+                const availableShooters = enemies.filter(e => e.active && e.state !== 'entering');
+                if (availableShooters.length > 0) {
+                    const shooter = availableShooters[Math.floor(Math.random() * availableShooters.length)];
+                    enemyBullets.push({ x: shooter.x, y: shooter.y, vy: 5 + (level * 0.5) });
+                }
+            }
+
+            // Enemy Bullet Logic
+            for (let i = enemyBullets.length - 1; i >= 0; i--) {
+                const b = enemyBullets[i];
+                b.y += (b.vy * dt / 16);
+
+                if (Math.abs(b.x - player.x) < 20 && Math.abs(b.y - player.y) < 20 && !player.invulnerable) {
+                    enemyBullets.splice(i, 1);
+                    playerHit();
+                    continue;
+                }
+
+                if (b.y > gameCanvas.height + 20) {
+                    enemyBullets.splice(i, 1);
+                }
+            }
+
+            // Powerup Processing
+            for (let i = powerups.length - 1; i >= 0; i--) {
+                const p = powerups[i];
+                p.y += p.vy * (dt / 1000);
+                if (p.y > gameCanvas.height + 20) {
+                    powerups.splice(i, 1);
+                    continue;
+                }
+
+                if (Math.abs(p.x - player.x) < 30 && Math.abs(p.y - player.y) < 30) {
+                    if (p.type === 'HEART') {
+                        lives++;
+                        updateLivesDisplay();
+                        playSound('shoot');
+                    } else if (p.type === 'STAR') {
+                        player.invulnerable = true;
+                        setTimeout(() => { player.invulnerable = false; }, 5000);
+                        playSound('shoot');
+                    }
+                    powerups.splice(i, 1);
+                }
+            }
+
+            // 4. Update Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx * (dt / 16);
+                p.y += p.vy * (dt / 16);
+                p.life -= (dt / 1000) * 1.5; // lifespan
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+        }
+
+        /** Rendering **/
+        function drawSpritePlayer(ctx, x, y) {
+            ctx.fillStyle = '#0ff'; // Cyan base
+            ctx.fillRect(x - 2, y - 20, 4, 15); // Nose
+            ctx.fillRect(x - 12, y - 5, 24, 12); // Fuselage
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(x - 18, y, 6, 18); // L-Wing
+            ctx.fillRect(x + 12, y, 6, 18); // R-Wing
+            ctx.fillStyle = '#f00';
+            ctx.fillRect(x - 8, y + 7, 4, 6); // L-Thruster
+            ctx.fillRect(x + 4, y + 7, 4, 6); // R-Thruster
+        }
+
+        function drawSpriteEnemy(ctx, x, y, type) {
+            if (type === 1) {
+                // Basic Minion (Green)
+                ctx.fillStyle = '#0f0';
+                ctx.fillRect(x - 12, y - 8, 24, 8);
+                ctx.fillRect(x - 16, y - 4, 8, 12);
+                ctx.fillRect(x + 8, y - 4, 8, 12);
+                ctx.fillStyle = '#f00'; // Eyes
+                ctx.fillRect(x - 6, y, 4, 4);
+                ctx.fillRect(x + 2, y, 4, 4);
+            } else {
+                // Diver Ship (Yellow)
+                ctx.fillStyle = '#ff0';
+                ctx.fillRect(x - 10, y - 12, 20, 10);
+                ctx.fillRect(x - 16, y - 2, 32, 8);
+                ctx.fillRect(x - 4, y + 6, 8, 4);
+                ctx.fillStyle = '#f0f'; // Eyes
+                ctx.fillRect(x - 12, y + 2, 4, 4);
+                ctx.fillRect(x + 8, y + 2, 4, 4);
+            }
+        }
+
+        function drawGame() {
+            // Background Clear
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, gameCanvas.width, gameCanvas.height);
+
+            // Draw Parallax Stars
+            for (let star of stars) {
+                star.y += star.speed;
+                if (star.y > window.innerHeight) {
+                    star.y = 0;
+                    star.x = Math.random() * window.innerWidth;
+                }
+                ctx.fillStyle = star.color;
+                ctx.fillRect(star.x, star.y, star.size, star.size);
+            }
+
+            // Active Rendering
+            if (state === 'PLAYING' || state === 'PAUSED' || state === 'GAME_OVER') {
+
+                // Draw enemies
+                for (let e of enemies) {
+                    if (e.active) drawSpriteEnemy(ctx, e.x, e.y, e.type);
+                }
+
+                // Bullets
+                for (let b of bullets) {
+                    if (b.isBomb) {
+                        ctx.fillStyle = '#fa0';
+                        ctx.beginPath();
+                        ctx.arc(b.x, b.y, 8, 0, Math.PI * 2);
+                        ctx.fill();
+                    } else {
+                        ctx.fillStyle = '#0ff';
+                        ctx.fillRect(b.x - 2, b.y - 12, 4, 16);
+                    }
+                }
+                ctx.fillStyle = '#f0f'; // Enemy bullets magenta
+                for (let b of enemyBullets) {
+                    ctx.fillRect(b.x - 2, b.y, 4, 16);
+                }
+
+                // Powerups
+                ctx.font = "10px 'Press Start 2P'";
+                for (let p of powerups) {
+                    if (p.type === 'HEART') {
+                        ctx.fillStyle = '#ff0044';
+                        ctx.fillRect(p.x - 10, p.y - 10, 20, 20);
+                        ctx.fillStyle = '#fff';
+                        ctx.fillText("H", p.x - 4, p.y + 4);
+                    } else {
+                        ctx.fillStyle = '#ffff00';
+                        ctx.fillRect(p.x - 10, p.y - 10, 20, 20);
+                        ctx.fillStyle = '#f00';
+                        ctx.fillText("S", p.x - 4, p.y + 4);
+                    }
+                }
+
+                // Draw Player with blink on if invulnerable
+                if (!player.invulnerable || Math.floor(Date.now() / 150) % 2 === 0) {
+                    if (state !== 'GAME_OVER') {
+                        drawSpritePlayer(ctx, player.x, player.y);
+                    }
+                }
+
+                // Draw Explosion Particles
+                for (let p of particles) {
+                    ctx.fillStyle = p.color;
+                    ctx.globalAlpha = p.life < 0 ? 0 : p.life;
+                    ctx.fillRect(p.x, p.y, 4, 4);
+                }
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        /** Main Tick/Render Loop **/
+        function gameLoop(timestamp) {
+            let dt = timestamp - lastTimestamp;
+            // Cap delta time for major lag spikes
+            if (dt > 100) dt = 16;
+            lastTimestamp = timestamp;
+
+            updateLogic(dt);
+            drawGame();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        /** MediaPipe Hand Tracker Setup **/
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+
+        hands.onResults((results) => {
+            // Mirror logic applied to CSS transformation on canvas means 
+            // the drawn coordinates standard match visually, 
+            // but conceptually the X mapped normalized coord must be mirrored 
+            // since video feed is horizontally flipped in CSS.
+            landmarkCtx.save();
+            landmarkCtx.clearRect(0, 0, landmarkCanvas.width, landmarkCanvas.height);
+
+            handDetected = false;
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                handDetected = true;
+                const landmarks = results.multiHandLandmarks[0];
+
+                // Draw Hand Skel
+                drawConnectors(landmarkCtx, landmarks, HAND_CONNECTIONS, { color: '#00FF00', lineWidth: 2 });
+                drawLandmarks(landmarkCtx, landmarks, { color: '#FF0000', lineWidth: 1, radius: 2 });
+
+                // Update Control Logic //
+
+                // 1. Position: Mirrored, so we invert landmark X
+                handX = 1 - landmarks[9].x;
+
+                // 2. Pinch: Distance between thumb tip (4) and index tip (8)
+                const thumbTip = landmarks[4];
+                const indexTip = landmarks[8];
+                const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+                isPinching = pinchDist < 0.06;
+
+                // Finger up checks (Tip higher than PIP visually, so y is smaller)
+                const indexUp = landmarks[8].y < landmarks[6].y;
+                const middleUp = landmarks[12].y < landmarks[10].y;
+                const ringUp = landmarks[16].y < landmarks[14].y;
+                const pinkyUp = landmarks[20].y < landmarks[18].y;
+
+                // 3. Fist: Check if tips (8, 12, 16, 20) are below their respective MCPs (5, 9, 13, 17)
+                const isFistNow = (
+                    landmarks[8].y > landmarks[5].y &&
+                    landmarks[12].y > landmarks[9].y &&
+                    landmarks[16].y > landmarks[13].y &&
+                    landmarks[20].y > landmarks[17].y
+                );
+
+                const isNumberOne = (indexUp && !middleUp && !ringUp && !pinkyUp);
+                const isPeaceSign = (indexUp && middleUp && !ringUp && !pinkyUp);
+
+                // Detect Fist toggle only once per closing action
+                if (isFistNow && !lastFistState) {
+                    togglePause();
+                }
+                lastFistState = isFistNow;
+
+                const now = Date.now();
+                if (isPeaceSign && (now - lastSwitchTime > 500)) {
+                    switchWeapon();
+                    lastSwitchTime = now;
+                }
+
+                if (isNumberOne && (now - lastReloadTime > 500)) {
+                    if (weapons[currentWepIdx].ammo < weapons[currentWepIdx].maxAmmo && !isReloading) {
+                        startReload();
+                    }
+                    lastReloadTime = now;
+                }
+
+                // Fire weapon when pinching
+                if (isPinching) {
+                    playerFire();
+                }
+            }
+            landmarkCtx.restore();
+        });
+
+        async function initSystem() {
+            try {
+                // Initialize background tasks
+                createStars();
+                resizeCanvas();
+                requestAnimationFrame(gameLoop);
+
+                // Load Neural Model First
+                await hands.initialize();
+
+                const loadText = document.getElementById('loading-text');
+                loadText.style.animation = 'none';
+                loadText.innerText = 'Models Ready.';
+                loadText.style.color = '#00ff00';
+
+                const startBtn = document.getElementById('start-btn');
+                startBtn.disabled = false;
+
+                // Wait for explicit user click so video/audio policies are respected
+                startBtn.addEventListener('click', () => {
+                    initAudio();
+                    startBtn.innerText = "STARTING CAMERA...";
+                    startBtn.disabled = true;
+
+                    // Force 2D context instead of WebGL if there is an issue.
+                    // MediaPipe tries to use WebGL by default.
+
+                    const camera = new Camera(videoElement, {
+                        onFrame: async () => {
+                            try {
+                                await hands.send({ image: videoElement });
+                            } catch (error) {
+                                console.error("Error sending frame to MediaPipe:", error);
+                                if (error.message && error.message.includes('WebGL')) {
+                                    // Stop camera if WebGL crashes repeatedly
+                                    camera.stop();
+                                    alert("WebGL error: Your browser's hardware acceleration might be disabled. Please enable it in settings.");
+                                }
+                            }
+                        },
+                        width: 640,
+                        height: 480
+                    });
+
+                    camera.start().then(() => {
+                        startGame();
+                    }).catch(e => {
+                        console.error("Camera denied or unavailable:", e);
+                        alert("Could not access camera. Please allow permission.");
+                        startBtn.innerText = "ALLOW CAMERA & START";
+                        startBtn.disabled = false;
+                    });
+                });
+
+                document.getElementById('restart-btn').addEventListener('click', () => {
+                    startGame();
+                });
+
+            } catch (e) {
+                document.getElementById('loading-text').innerText = "Error loading Hand models.";
+                console.error(e);
+            }
+        }
+
+        // Fire it up
+        initSystem();
+
+    </script>
+</body>
+
+</html>
